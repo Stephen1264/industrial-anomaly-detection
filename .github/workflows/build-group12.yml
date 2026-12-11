@@ -1,0 +1,134 @@
+name: Build Group12 Submission
+
+on:
+  push:
+    branches:
+      - build/group12-submission
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download, verify, and extract all four project releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p downloads Group12/01_Part_A_Dataset_and_Preprocessing Group12/02_Part_B_CAE_and_Web_Demo Group12/03_Part_C_PatchCore Group12/04_Part_D_Unified_Evaluation
+
+          download_and_check() {
+            local part="$1" tag="$2" filename="$3" expected="$4"
+            local url="https://github.com/Stephen1264/industrial-anomaly-detection/releases/download/${tag}/${filename}"
+            echo "::group::Downloading Part ${part}: ${filename}"
+            curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
+              --output "downloads/${filename}" "${url}"
+            echo "${expected}  downloads/${filename}" | sha256sum --check -
+            echo "::endgroup::"
+          }
+
+          download_and_check A part-a-v1 project-part-a.zip 46d2b8cd553d2d93bedd93d2a533c1b63e09d2f6c30c51c8b07c120f941c3189
+          download_and_check B part-b-v1 project-part-b-v1.zip 1208033a9308d7113a047040416dc5297a436488f7b8a521290f6ca5522a0064
+          download_and_check C part-c-v1 project-part-c-v1.zip ee81cfa32743b26d4eebf0ec770f845c4a9bdd7b8c446a7028d6aa2eccf01de2
+          download_and_check D part-d-v1 project-part-d-v1.zip c03ea6f0b5cf4beaec5fddb2f2885facce5f30ff92dbd2f4f645b8bc982764f5
+
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import shutil
+
+          jobs = [
+              ("downloads/project-part-a.zip", "Group12/01_Part_A_Dataset_and_Preprocessing"),
+              ("downloads/project-part-b-v1.zip", "Group12/02_Part_B_CAE_and_Web_Demo"),
+              ("downloads/project-part-c-v1.zip", "Group12/03_Part_C_PatchCore"),
+              ("downloads/project-part-d-v1.zip", "Group12/04_Part_D_Unified_Evaluation"),
+          ]
+          for archive_path, destination in jobs:
+              dest = Path(destination)
+              dest.mkdir(parents=True, exist_ok=True)
+              with ZipFile(archive_path) as zf:
+                  for info in zf.infolist():
+                      name = info.filename.replace("\\\\", "/")
+                      rel = PurePosixPath(name)
+                      if rel.is_absolute() or ".." in rel.parts or any(":" in p for p in rel.parts):
+                          raise RuntimeError(f"Unsafe archive path: {info.filename}")
+                      if not rel.parts or "__MACOSX" in rel.parts or rel.name.startswith("._"):
+                          continue
+                      target = dest.joinpath(*rel.parts)
+                      if info.is_dir():
+                          target.mkdir(parents=True, exist_ok=True)
+                      else:
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          with zf.open(info) as src, target.open("wb") as out:
+                              shutil.copyfileobj(src, out, length=4 * 1024 * 1024)
+              print(f"Extracted {archive_path} -> {destination}")
+          PY
+
+      - name: Add submission README and source checksums
+        shell: bash
+        run: |
+          cat > Group12/README_SUBMISSION.txt <<'EOF'
+          BNBU - Neural Networks and Deep Learning - Fall 2026
+          GROUP 12 FINAL PROJECT SUBMISSION
+
+          This archive consolidates the four project parts and the datasets/code
+          published in the group's official GitHub Releases.
+
+          FOLDER CONTENTS
+          01_Part_A_Dataset_and_Preprocessing
+            Part A: datasets, annotations, preprocessing and data-analysis code.
+          02_Part_B_CAE_and_Web_Demo
+            Part B: convolutional autoencoder implementation, training assets,
+            model artifacts and web demonstration files.
+          03_Part_C_PatchCore
+            Part C: PatchCore implementation, memory-bank/coreset experiments
+            and related artifacts.
+          04_Part_D_Unified_Evaluation
+            Part D: unified evaluation scripts, predictions, metrics and
+            result artifacts.
+
+          EXECUTION
+          1. Open the README files inside each part folder first; each part may
+             have its own environment and execution instructions.
+          2. Install the dependencies specified by that part's requirements
+             or environment file.
+          3. Run the preprocessing scripts before training/evaluation where
+             the part's README requires it.
+          4. Part D contains the unified evaluation materials and should be
+             run after the corresponding model outputs are available.
+
+          REPRODUCIBILITY
+          The four source release archives were SHA-256 verified before
+          extraction. Their exact source checksums are recorded in
+          RELEASE_SHA256SUMS.txt.
+
+          FINAL DOCUMENTS
+          The final project report (PDF) and presentation (PPTX) are supplied
+          alongside this code-and-dataset bundle in the completed Group12.zip.
+          EOF
+
+          cat > Group12/RELEASE_SHA256SUMS.txt <<'EOF'
+          46d2b8cd553d2d93bedd93d2a533c1b63e09d2f6c30c51c8b07c120f941c3189  project-part-a.zip
+          1208033a9308d7113a047040416dc5297a436488f7b8a521290f6ca5522a0064  project-part-b-v1.zip
+          ee81cfa32743b26d4eebf0ec770f845c4a9bdd7b8c446a7028d6aa2eccf01de2  project-part-c-v1.zip
+          c03ea6f0b5cf4beaec5fddb2f2885facce5f30ff92dbd2f4f645b8bc982764f5  project-part-d-v1.zip
+          EOF
+
+          echo "Extracted submission size:"
+          du -sh Group12
+          echo "File count:"
+          find Group12 -type f | wc -l
+
+      - name: Upload Group12 code and dataset bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: group12-code-dataset
+          path: Group12/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
